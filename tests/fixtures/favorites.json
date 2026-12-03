@@ -1,0 +1,17 @@
+{
+  "first": {
+    "notes": [
+      {"note_id": "fixture-01", "display_title": "示例视频", "type": "video", "user": {"nickname": "示例作者"}},
+      {"note_id": "fixture-02", "display_title": "标题 | 示例", "type": "normal"}
+    ],
+    "cursor": "page-b",
+    "has_more": true
+  },
+  "last": {
+    "note_list": [
+      {"note_card": {"id": "fixture-02", "type": "normal", "user": {"nickname": "图文作者"}}},
+      {"note_card": {"id": "fixture-03", "title": "新增图文", "type": "normal"}}
+    ],
+    "has_more": false
+  }
+}

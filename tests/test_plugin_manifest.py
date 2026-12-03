@@ -1,0 +1,67 @@
+import json
+import math
+import unittest
+from pathlib import Path, PureWindowsPath
+from xml.etree import ElementTree as ET
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ALLOWED_FIELDS = {"name", "displayName", "version", "description", "author", "logo",
+                  "suggestedPrompts", "homepage", "repository", "disabled"}
+
+
+class PluginManifestTest(unittest.TestCase):
+    def setUp(self):
+        self.manifest = json.loads((ROOT / "plugin.json").read_text("utf-8"))
+
+    def test_manifest_has_only_p3_fields_and_display_metadata(self):
+        self.assertIsInstance(self.manifest, dict)
+        self.assertLessEqual(set(self.manifest), ALLOWED_FIELDS)
+        self.assertEqual(self.manifest["name"], "xhs-collector")
+        self.assertEqual(self.manifest["displayName"], "小红书收藏采集器")
+        self.assertEqual(self.manifest["author"], {"name": "xhs-collector"})
+        self.assertTrue(self.manifest["description"].strip())
+
+    def test_manifest_points_to_a_bundled_square_svg(self):
+        logo = self.manifest.get("logo")
+        self.assertIsInstance(logo, str)
+        relative = Path(logo)
+        self.assertFalse(relative.is_absolute() or PureWindowsPath(logo).anchor)
+        self.assertNotIn("..", relative.parts)
+        self.assertNotIn("\\", logo)
+        icon = (ROOT / relative).resolve()
+        self.assertTrue(icon.is_relative_to(ROOT) and icon.is_file())
+        self.assertEqual(icon.suffix, ".svg")
+        svg = ET.parse(icon).getroot()
+        self.assertEqual(svg.tag, "{http://www.w3.org/2000/svg}svg")
+        _, _, width, height = map(float, svg.attrib["viewBox"].replace(",", " ").split())
+        self.assertTrue(math.isfinite(width))
+        self.assertGreaterEqual(width, 128)
+        self.assertEqual(width, height)
+        self.assertEqual(svg.get("width"), svg.get("height"))
+
+    def test_suggested_prompts_are_one_to_three_nonempty_strings(self):
+        prompts = self.manifest.get("suggestedPrompts")
+        self.assertIsInstance(prompts, list)
+        self.assertIn(len(prompts), range(1, 4))
+        for prompt in prompts:
+            self.assertIsInstance(prompt, str)
+            self.assertTrue(prompt.strip())
+
+    def test_rules_are_markdown_and_skill_has_frontmatter(self):
+        rules = (ROOT / "rules" / "AGENTS.md").read_text("utf-8-sig")
+        self.assertTrue(rules.strip())
+        self.assertNotRegex(rules.lstrip(), r"^---[ \t]*\r?\n")
+        opening, header, body = (ROOT / "skills" / "xhs-collector" / "SKILL.md").read_text(
+            "utf-8-sig",
+        ).split("---\n", 2)
+        self.assertEqual(opening, "")
+        self.assertTrue(body.strip())
+        fields = {}
+        for line in header.splitlines():
+            key, separator, value = line.partition(": ")
+            self.assertTrue(separator)
+            self.assertNotIn(key, fields)
+            fields[key] = value.strip().strip("\"'")
+        self.assertEqual(fields.get("name"), "xhs-collector")
+        self.assertTrue(fields.get("description"))

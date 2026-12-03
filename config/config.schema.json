@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 2
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,47}$"
+        },
+        "output_dir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "preset": {
+          "enum": [
+            "standard",
+            "custom"
+          ]
+        },
+        "video_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "image_dir": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ledger_md": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ledger_xlsx": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "preset": {
+            "const": "custom"
+          }
+        },
+        "required": [
+          "preset"
+        ]
+      },
+      "then": {
+        "required": [
+          "video_dir",
+          "image_dir",
+          "ledger_md",
+          "ledger_xlsx"
+        ]
+      }
+    },
+    "browser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "enum": [
+            "auto",
+            "edge",
+            "chrome",
+            "chromium"
+          ]
+        },
+        "executable": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "headless": {
+          "type": "boolean"
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "video_transcript": {
+          "enum": [
+            "dd",
+            "local_asr",
+            "disabled"
+          ]
+        },
+        "image_extract": {
+          "enum": [
+            "dd",
+            "disabled"
+          ]
+        },
+        "summary": {
+          "enum": [
+            "openai_compat",
+            "disabled"
+          ]
+        }
+      }
+    },
+    "dispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "daily_call_cap": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "batch_max_notes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "min_image_quota_per_batch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "interval_video_sec": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "interval_image_sec": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "breaker_consecutive_empty": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cooldown_minutes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "llm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "api_key_env": {
+          "type": "string",
+          "pattern": "^[A-Z_][A-Z0-9_]*$"
+        }
+      }
+    },
+    "sync": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default_mode": {
+          "enum": [
+            "incremental",
+            "full"
+          ]
+        },
+        "safety_min_ratio": {
+          "type": "number",
+          "minimum": 0.95,
+          "maximum": 1
+        }
+      }
+    }
+  },
+  "required": [
+    "version"
+  ]
+}

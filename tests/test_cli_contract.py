@@ -1,0 +1,230 @@
+import contextlib
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from xhs_collector.cli import main
+from xhs_collector.store import db
+
+
+class FixtureFetcher:
+    def identify(self, timeout=None):
+        return "fixture-owner"
+
+    def pages(self):
+        yield {"notes": [{"note_id": "fixture-video", "type": "video"}], "has_more": False}
+
+
+@contextlib.contextmanager
+def fixture_browser(*args, **kwargs):
+    yield FixtureFetcher()
+
+
+class CLITest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.home = self.root / "private"
+        self.output = self.root / "generated"
+        env = patch.dict(os.environ, {"XHS_HOME": str(self.home)}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def invoke(self, *args, fetcher_factory=fixture_browser):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = main(list(args), fetcher_factory=fetcher_factory)
+        lines = stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 1)
+        result = json.loads(lines[0])
+        self.assertEqual(result["exit_code"], status)
+        self.assertEqual(result["schema_version"], 1)
+        self.assertEqual(set(result), {"schema_version", "run_id", "profile", "exit_code", "code",
+                                       "stop_reason", "retry_at", "stages", "metrics"})
+        self.assertEqual(set(result["stages"]), {"sync", "dispatch"})
+        self.assertNotIn(str(self.root), lines[0])
+        self.assertNotIn("fixture-owner", lines[0])
+        return result, stderr.getvalue()
+
+    def test_unconfigured_doctor_has_typed_result_and_is_read_only(self):
+        result, _ = self.invoke("--json", "doctor")
+        self.assertEqual((result["exit_code"], result["code"]), (50, "CONFIG_INVALID"))
+        self.assertFalse(result["metrics"]["config"]["valid"])
+        self.assertIsInstance(result["metrics"]["local"]["browser_available"], bool)
+        self.assertEqual(result["metrics"]["remote"], "unverified")
+        self.assertFalse(self.home.exists())
+
+    def test_p2_commands_validate_configuration(self):
+        for args in (("dispatch", "--max-calls", "1"), ("run", "daily"),
+                     ("repair", "--what", "reconcile")):
+            result, _ = self.invoke(*args, "--json", "--config", "missing.yaml")
+            self.assertEqual((result["exit_code"], result["code"]), (50, "CONFIG_INVALID"))
+        self.assertFalse(self.home.exists())
+
+    def test_dispatch_and_repair_can_run_offline_and_daily_reports_auth_block(self):
+        common = ("--output-dir", str(self.output), "--json")
+        result, _ = self.invoke("repair", "--what", "reconcile", *common,
+                                fetcher_factory=lambda *args, **kwargs: self.fail("browser opened"))
+        self.assertEqual(result["exit_code"], 0)
+        self.assertTrue(result["metrics"]["dry_run"])
+        self.assertFalse(self.home.exists())
+        result, _ = self.invoke("dispatch", "--max-calls", "1", *common,
+                                fetcher_factory=lambda *args, **kwargs: self.fail("browser opened"))
+        self.assertEqual(result["stages"]["dispatch"], "OK")
+        self.assertEqual(result["metrics"]["calls_used"], 0)
+        result, _ = self.invoke("run", "daily", *common,
+                                fetcher_factory=lambda *args, **kwargs: self.fail("browser opened"))
+        self.assertEqual(result["exit_code"], 10)
+        self.assertEqual(result["stages"], {"sync": "AUTH_REQUIRED", "dispatch": None})
+
+    def test_p2_rejects_incompatible_options_and_nonpositive_limits(self):
+        for args in (("dispatch", "--max-calls", "0"), ("run", "daily", "--max-notes", "-1"),
+                     ("repair", "--apply", "--dry-run"), ("repair", "--note-id", "invalid/path")):
+            with self.subTest(args=args):
+                result, _ = self.invoke(*args, "--json")
+                self.assertEqual(result["stop_reason"], "INVALID_ARGUMENTS")
+        self.assertFalse(self.home.exists())
+
+    def test_argument_error_and_help_are_json(self):
+        result, _ = self.invoke("--json", "sync", "--mode", "unexpected")
+        self.assertEqual(result["stop_reason"], "INVALID_ARGUMENTS")
+        result, _ = self.invoke("auth", "status", "--json", "--help")
+        self.assertEqual(result["exit_code"], 0)
+        self.assertIn("report", result["metrics"]["help"])
+
+    def test_offline_status_requires_an_account(self):
+        result, _ = self.invoke("auth", "status", "--json")
+        self.assertEqual(result["exit_code"], 10)
+        self.assertFalse(result["metrics"]["bound"])
+        self.assertFalse(self.home.exists())
+
+    def test_unexpected_backend_error_keeps_json_and_masks_details(self):
+        detail = str(self.root / "private-error-data")
+        with patch("xhs_collector.cli.detect_browser", side_effect=RuntimeError(detail)):
+            result, stderr = self.invoke("--json", "doctor")
+        self.assertEqual(result["exit_code"], 53)
+        self.assertEqual(result["stop_reason"], "UNEXPECTED_OPERATION_FAILURE")
+        self.assertNotIn(detail, stderr)
+
+    def test_init_auth_sync_report_through_cli(self):
+        common = ("--profile", "fixture", "--output-dir", str(self.output))
+        result, _ = self.invoke("--json", *common, "init")
+        self.assertEqual(result["exit_code"], 0)
+        self.assertEqual(result["profile"], "fixture")
+        self.assertTrue(result["metrics"]["config_created"])
+        self.assertFalse(self.output.exists())
+        result, stderr = self.invoke(*common, "auth", "login", "--json")
+        self.assertIn("扫码", stderr)
+        self.assertTrue(result["metrics"]["bound"])
+        result, _ = self.invoke("sync", *common, "--json")
+        self.assertEqual((result["code"], result["stages"]["sync"]), ("OK", "OK"))
+        run_id = result["run_id"]
+        paths = (*self.home.rglob("*"), *self.output.rglob("*"))
+        before = {path: (path.stat().st_mtime_ns, path.read_bytes()) for path in paths if path.is_file()}
+        result, _ = self.invoke("--json", *common, "report", "--run-id", run_id)
+        self.assertEqual(result["metrics"]["collection"], {"active": 1})
+        self.assertEqual(result["metrics"]["run"]["state"], "published")
+        after = {path: (path.stat().st_mtime_ns, path.read_bytes())
+                 for path in (*self.home.rglob("*"), *self.output.rglob("*")) if path.is_file()}
+        self.assertEqual(before, after)
+
+    def test_max_pages_limits_incremental_sync_and_publishes(self):
+        def limited_pages():
+            for note_id in ("fixture-page-a", "fixture-page-b"):
+                yield {"notes": [{"note_id": note_id}], "has_more": True}
+            self.fail("sync requested a page beyond its limit")
+
+        fetcher = FixtureFetcher()
+        fetcher.pages = limited_pages
+        common = ("--output-dir", str(self.output), "--json")
+        result, _ = self.invoke("auth", "login", *common)
+        self.assertEqual(result["exit_code"], 0)
+        result, _ = self.invoke("sync", "--max-pages", "2", *common,
+                                fetcher_factory=lambda *args, **kwargs: contextlib.nullcontext(fetcher))
+        self.assertEqual(result["exit_code"], 0)
+        self.assertEqual([result["metrics"][key] for key in ("pages", "captured", "capture_end")],
+                         [2, 2, "early_stop_max_pages"])
+        markdown = (self.output / "ledger.md").read_text("utf-8")
+        self.assertLess(markdown.index("/fixture-page-a"), markdown.index("/fixture-page-b"))
+        self.assertTrue((self.output / "ledger.xlsx").is_file())
+        result, _ = self.invoke("report", "--run-id", result["run_id"], *common)
+        self.assertEqual(result["metrics"]["run"]["state"], "published")
+        self.assertEqual(result["metrics"]["collection"], {"active": 2})
+
+    def test_max_pages_rejects_nonpositive_and_full_mode_before_side_effects(self):
+        for options in (("--max-pages", "0"), ("--max-pages", "-1"),
+                        ("--mode", "full", "--max-pages", "2")):
+            with self.subTest(options=options):
+                result, _ = self.invoke("sync", *options, "--json")
+                self.assertEqual((result["exit_code"], result["stop_reason"]), (50, "INVALID_MAX_PAGES"))
+        with patch.dict(os.environ, {"XHS_SYNC_DEFAULT_MODE": "full"}):
+            result, _ = self.invoke("sync", "--max-pages", "2", "--json")
+        self.assertEqual((result["exit_code"], result["stop_reason"]), (50, "INVALID_MAX_PAGES"))
+        self.assertFalse(self.home.exists())
+
+    def test_report_does_not_migrate_version_one_database(self):
+        path = self.home / "profiles" / "default" / "state.db"
+        path.parent.mkdir(parents=True)
+        connection = sqlite3.connect(path)
+        try:
+            with connection:
+                for statement in db.MIGRATIONS[0]:
+                    connection.execute(statement)
+                connection.execute("PRAGMA user_version = 1")
+        finally:
+            connection.close()
+        before = path.read_bytes()
+        result, _ = self.invoke("report", "--json")
+        self.assertTrue(result["metrics"]["initialized"])
+        self.assertEqual(path.read_bytes(), before)
+        result, _ = self.invoke("init", "--json")
+        self.assertEqual(result["exit_code"], 0)
+        with db.database(path, readonly=True) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], len(db.MIGRATIONS))
+
+    def test_version_two_migration_preserves_existing_rows(self):
+        path = self.home / "profiles" / "default" / "state.db"
+        path.parent.mkdir(parents=True)
+        stamp = "2025-01-01T00:00:00+00:00"
+        identity = "default", "fixture-legacy"
+        values = (*identity, "video", "历史标题", stamp, stamp, stamp, "active")
+        with contextlib.closing(sqlite3.connect(path)) as conn, conn:
+            for migration in db.MIGRATIONS[:2]:
+                for statement in migration:
+                    conn.execute(statement)
+            conn.execute("INSERT INTO collect_state VALUES (?, ?, ?, ?, ?, ?, ?, ?)", values)
+            conn.execute("INSERT INTO content_state(profile, note_id, document_path) VALUES (?, ?, ?)",
+                         (*identity, "videos/legacy.md"))
+            conn.execute("INSERT INTO publish_state(profile, note_id, ledger_md) VALUES (?, ?, ?)",
+                         (*identity, "fixture-hash"))
+            conn.execute("PRAGMA user_version = 2")
+        before = path.read_bytes()
+        result, _ = self.invoke("report", "--json")
+        self.assertEqual(result["metrics"]["collection"], {"active": 1})
+        self.assertEqual(path.read_bytes(), before)
+        result, _ = self.invoke("init", "--json")
+        self.assertEqual(result["exit_code"], 0)
+        with db.database(path, readonly=True) as conn:
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(tuple(conn.execute("SELECT * FROM collect_state").fetchone()), (*values, "", "", 0))
+            self.assertEqual(db.notes(conn, "default")[0]["document_path"], "videos/legacy.md")
+            self.assertEqual(conn.execute("SELECT ledger_md FROM publish_state").fetchone()[0], "fixture-hash")
+
+    def test_report_refuses_wal_without_creating_sidecars(self):
+        self.invoke("init", "--json")
+        parent = self.home / "profiles" / "default"
+        connection = sqlite3.connect(parent / "state.db")
+        try:
+            self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        finally:
+            connection.close()
+        before = sorted(path.name for path in parent.iterdir())
+        result, _ = self.invoke("report", "--json")
+        self.assertEqual(result["stop_reason"], "STATE_UNSUPPORTED_JOURNAL_MODE")
+        self.assertEqual(sorted(path.name for path in parent.iterdir()), before)

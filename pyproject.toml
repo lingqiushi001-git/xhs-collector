@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "xhs-collector"
+version = "0.1.0"
+description = "Local-first collection sync and ledger publishing"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.9"
+authors = [{name = "xhs-collector"}]
+dependencies = ["tzdata>=2024.1; platform_system == 'Windows'"]
+
+[project.urls]
+Homepage = "https://github.com/lingqiushi001-git/xhs-collector"
+Repository = "https://github.com/lingqiushi001-git/xhs-collector"
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+
+[project.scripts]
+xhs-collector = "xhs_collector.cli:main"
+
+[tool.setuptools.package-data]
+xhs_collector = ["config.schema.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

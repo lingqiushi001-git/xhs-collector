@@ -1,0 +1,34 @@
+version: 2
+runtime:
+  profile: default
+  output_dir: ${XHS_OUTPUT_DIR}
+  timezone: Asia/Shanghai
+layout:
+  preset: standard
+  video_dir: videos
+  image_dir: images
+  ledger_md: ledger.md
+  ledger_xlsx: ledger.xlsx
+browser:
+  channel: auto
+  executable: null
+  headless: false
+capabilities:
+  video_transcript: dd
+  image_extract: dd
+  summary: openai_compat
+dispatch:
+  daily_call_cap: 36
+  batch_max_notes: 12
+  min_image_quota_per_batch: 3
+  interval_video_sec: [45, 60]
+  interval_image_sec: [30, 45]
+  breaker_consecutive_empty: 3
+  cooldown_minutes: 60
+llm:
+  base_url: ${XHS_LLM_BASE_URL}
+  model: ${XHS_LLM_MODEL}
+  api_key_env: XHS_LLM_API_KEY
+sync:
+  default_mode: incremental
+  safety_min_ratio: 0.95

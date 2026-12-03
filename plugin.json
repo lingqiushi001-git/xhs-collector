@@ -1,0 +1,15 @@
+{
+  "name": "xhs-collector",
+  "displayName": "小红书收藏采集器",
+  "version": "0.1.0",
+  "description": "同步小红书收藏，分发视频逐字稿与图文总结，管理本地 Markdown/XLSX 台账与修复对账。",
+  "author": {"name": "xhs-collector"},
+  "homepage": "https://github.com/lingqiushi001-git/xhs-collector",
+  "repository": "https://github.com/lingqiushi001-git/xhs-collector",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "检查小红书采集器环境配置与本地依赖状态。",
+    "预演对账当前小红书产物目录与收藏台账。",
+    "查询当前待分发积压、质量状态与今日预算。"
+  ]
+}
