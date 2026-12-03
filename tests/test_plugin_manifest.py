@@ -1,8 +1,11 @@
 import json
 import math
+import re
 import unittest
 from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree as ET
+
+from xhs_collector.contract import Code
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,6 +16,33 @@ ALLOWED_FIELDS = {"name", "displayName", "version", "description", "author", "lo
 class PluginManifestTest(unittest.TestCase):
     def setUp(self):
         self.manifest = json.loads((ROOT / "plugin.json").read_text("utf-8"))
+
+    def test_manifest_version_matches_project_version(self):
+        project = (ROOT / "pyproject.toml").read_text("utf-8")
+        try:
+            import tomllib
+        except ImportError:
+            section = None
+            version = None
+            for line in project.splitlines():
+                line = line.strip()
+                if line.startswith("[") and line.endswith("]"):
+                    section = line
+                key, separator, value = line.partition("=")
+                if section == "[project]" and separator and key.strip() == "version":
+                    version = json.loads(value.strip())
+                    break
+            self.assertIsNotNone(version, "Expected a version in [project]")
+        else:
+            version = tomllib.loads(project)["project"]["version"]
+        self.assertEqual(self.manifest["version"], version)
+
+    def test_skill_exit_codes_match_contract(self):
+        skill = (ROOT / "skills" / "xhs-collector" / "SKILL.md").read_text("utf-8-sig")
+        exit_code_lines = [line for line in skill.splitlines() if line.startswith("退出码")]
+        self.assertEqual(len(exit_code_lines), 1)
+        self.assertEqual({int(value) for value in re.findall(r"`(\d+)`", exit_code_lines[0])},
+                         {int(code) for code in Code})
 
     def test_manifest_has_only_p3_fields_and_display_metadata(self):
         self.assertIsInstance(self.manifest, dict)

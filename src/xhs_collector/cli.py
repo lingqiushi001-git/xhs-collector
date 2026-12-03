@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sys
+import traceback
 from contextlib import ExitStack, contextmanager
 
 from .config import load_config, write_initial_config
@@ -32,6 +33,7 @@ class Parser(argparse.ArgumentParser):
 def _parser():
     common = Parser(add_help=False, argument_default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true")
+    common.add_argument("--debug", action="store_true")
     common.add_argument("--config")
     common.add_argument("--profile")
     common.add_argument("--output-dir")
@@ -97,30 +99,51 @@ def _dispatch_limits(command):
     command.add_argument("--max-calls", type=_positive)
 
 
-def _doctor(config, result):
-    values, paths = config.values, config.paths
-    conflict = config.output_configured and ownership.conflicts(paths, config.layout.root)
-    parent = next(path for path in (paths.home, *paths.home.parents) if path.exists())
-    browser = detect_browser(values["browser"])
-    result["metrics"] = {
+def _doctor_metrics(*, valid=False, file_present=False, output_configured=False, browser_available=None,
+                    private_reachable=False, lock_reachable=False, output_exists=False, conflict=False,
+                    credential_present=None):
+    return {
         "config": {
-            "valid": config.output_configured and not conflict, "file_present": config.source_exists,
-            "output_configured": config.output_configured,
+            "valid": valid,
+            "file_present": file_present,
+            "output_configured": output_configured,
         },
         "local": {
-            "browser_available": browser is not None,
-            "private_directory_reachable": parent.is_dir() and os.access(parent, os.R_OK | os.W_OK),
+            "browser_available": browser_available,
+            "private_directory_reachable": private_reachable,
             "lock_driver": "msvcrt" if sys.platform == "win32" else "fcntl",
-            "lock_directory_reachable": (
-                os.access(paths.locks, os.R_OK | os.W_OK) and paths.locks.is_dir()
-                if paths.locks.exists() else parent.is_dir() and os.access(parent, os.R_OK | os.W_OK)
-            ),
-            "output_directory_exists": config.output_configured and config.layout.root.is_dir(),
+            "lock_directory_reachable": lock_reachable,
+            "output_directory_exists": output_exists,
             "output_owner_conflict": conflict,
-            "credential_variable_present": values["llm"]["api_key_env"] in os.environ,
+            "credential_variable_present": credential_present,
         },
         "remote": "unverified",
     }
+
+
+def _doctor(config, result):
+    values, paths = config.values, config.paths
+    parent = next((path for path in (paths.home, *paths.home.parents) if path.exists()), None)
+    conflict = config.output_configured and parent is not None and ownership.conflicts(paths, config.layout.root)
+    browser = detect_browser(values["browser"])
+    private_reachable = parent is not None and parent.is_dir() and os.access(parent, os.R_OK | os.W_OK)
+    lock_reachable = (
+        os.access(paths.locks, os.R_OK | os.W_OK) and paths.locks.is_dir()
+        if parent is not None and paths.locks.exists() else private_reachable
+    )
+    result["metrics"] = _doctor_metrics(
+        valid=parent is not None and config.output_configured and not conflict,
+        file_present=config.source_exists,
+        output_configured=config.output_configured,
+        browser_available=browser is not None,
+        private_reachable=private_reachable,
+        lock_reachable=lock_reachable,
+        output_exists=config.output_configured and config.layout.root.is_dir(),
+        conflict=conflict,
+        credential_present=values["llm"]["api_key_env"] in os.environ,
+    )
+    if parent is None:
+        raise CollectorError(Code.CONFIG_INVALID, "PRIVATE_DIRECTORY_UNAVAILABLE")
     if conflict:
         raise ownership.conflict_error()
     if not config.output_configured:
@@ -291,9 +314,11 @@ def _emit(result, as_json):
 
 def main(argv=None, *, fetcher_factory=browser_session, dian_factory=DianDianProvider, summary_provider=None):
     argv = sys.argv[1:] if argv is None else list(argv)
-    as_json = "--json" in argv
+    as_json = any(arg == "--json" or arg.startswith("--json=") for arg in argv)
+    debug = ("--debug" in argv) or (os.environ.get("XHS_DEBUG", "").strip().lower() in ("1", "true", "yes", "on"))
     result = envelope()
     verb = None
+    config = None
     try:
         parser = _parser()
         if as_json and any(arg in ("-h", "--help") for arg in argv):
@@ -331,7 +356,7 @@ def main(argv=None, *, fetcher_factory=browser_session, dian_factory=DianDianPro
     except CollectorError as error:
         result.update(exit_code=int(error.code), code=error.code.name, stop_reason=error.reason, retry_at=error.retry_at)
         if verb == "doctor" and not result["metrics"]:
-            result["metrics"] = {"config": {"valid": False}, "local": "unverified", "remote": "unverified"}
+            result["metrics"] = _doctor_metrics()
     except OSError:
         result.update(exit_code=int(Code.PERSIST_FAILED), code=Code.PERSIST_FAILED.name,
                       stop_reason="FILESYSTEM_OPERATION_FAILED")
@@ -341,6 +366,20 @@ def main(argv=None, *, fetcher_factory=browser_session, dian_factory=DianDianPro
     except Exception:
         result.update(exit_code=int(Code.PROVIDER_ERROR), code=Code.PROVIDER_ERROR.name,
                       stop_reason="UNEXPECTED_OPERATION_FAILURE")
+        if debug:
+            detail = traceback.format_exc()
+            credential_var = (
+                config.values["llm"]["api_key_env"] if config is not None
+                else os.environ.get("XHS_LLM_API_KEY_ENV", "XHS_LLM_API_KEY")
+            )
+            private_values = (
+                os.environ.get(credential_var), os.environ.get("XHS_HOME"),
+                str(config.paths.home) if config is not None else None,
+            )
+            for value in private_values:
+                if value:
+                    detail = detail.replace(value, "[已隐去]")
+            print(redact(detail).rstrip(), file=sys.stderr)
     if verb == "sync":
         result["stages"]["sync"] = result["code"]
     if verb == "dispatch":

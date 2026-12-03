@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   test:
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -19,15 +20,56 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e ".[dev]"
-      - run: python -m unittest discover -s tests -v
-      - run: pytest -q
+      - run: python -m pytest -q
       - name: CLI smoke check
         shell: bash
         run: |
           python -m xhs_collector --json --help
           xhs-collector --json --help
+      - name: Wheel build and isolated install smoke check
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build --wheel --outdir "$RUNNER_TEMP/wheelhouse"
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          import venv
+          from pathlib import Path
+
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          wheel_env = runner_temp / "wheel-venv"
+          venv.create(wheel_env, with_pip=True)
+          if os.name == "nt":
+              python = wheel_env / "Scripts" / "python.exe"
+              cli = wheel_env / "Scripts" / "xhs-collector.exe"
+          else:
+              python = wheel_env / "bin" / "python"
+              cli = wheel_env / "bin" / "xhs-collector"
+
+          wheel, = (runner_temp / "wheelhouse").glob("*.whl")
+          env = os.environ.copy()
+          env.pop("PYTHONPATH", None)
+          env.pop("PYTHONHOME", None)
+          options = {"cwd": str(runner_temp), "env": env, "check": True}
+          subprocess.run([str(python), "-m", "pip", "install", str(wheel)], **options)
+
+          subprocess.run([
+              str(python), "-c",
+              "import json, pkgutil; "
+              "schema = json.loads(pkgutil.get_data('xhs_collector', 'config.schema.json')); "
+              "assert schema['$schema'].startswith('https://json-schema.org/'); "
+              "assert schema['type'] == 'object'",
+          ], **options)
+          for command in ([str(python), "-m", "xhs_collector"], [str(cli)]):
+              result = subprocess.run([*command, "--json", "--help"], capture_output=True, **options)
+              assert json.loads(result.stdout)["exit_code"] == 0
+          PY

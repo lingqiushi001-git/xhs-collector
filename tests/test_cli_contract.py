@@ -43,6 +43,11 @@ def fixture_browser(*args, **kwargs):
 
 
 class CLITest(unittest.TestCase):
+    doctor_local_keys = {
+        "browser_available", "private_directory_reachable", "lock_driver", "lock_directory_reachable",
+        "output_directory_exists", "output_owner_conflict", "credential_variable_present",
+    }
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -76,6 +81,39 @@ class CLITest(unittest.TestCase):
         self.assertIsInstance(result["metrics"]["local"]["browser_available"], bool)
         self.assertEqual(result["metrics"]["remote"], "unverified")
         self.assertFalse(self.home.exists())
+
+    def test_doctor_reports_unavailable_private_directory(self):
+        home = self.home.resolve()
+        unavailable = {home, *home.parents}
+        original_exists = Path.exists
+
+        def exists(path):
+            return path not in unavailable and original_exists(path)
+
+        with patch.object(Path, "exists", exists):
+            result, _ = self.invoke("--json", "doctor")
+        self.assertEqual((result["exit_code"], result["code"], result["stop_reason"]),
+                         (50, "CONFIG_INVALID", "PRIVATE_DIRECTORY_UNAVAILABLE"))
+        config, local = result["metrics"]["config"], result["metrics"]["local"]
+        self.assertEqual(set(config), {"valid", "file_present", "output_configured"})
+        self.assertIs(config["valid"], False)
+        self.assertIsInstance(local, dict)
+        self.assertEqual(set(local), self.doctor_local_keys)
+        self.assertIs(local["private_directory_reachable"], False)
+        self.assertIs(local["lock_directory_reachable"], False)
+
+    def test_doctor_reports_typed_metrics_when_config_validation_fails(self):
+        result, _ = self.invoke("--json", "doctor", "--config", "missing.yaml")
+        self.assertEqual((result["exit_code"], result["code"], result["stop_reason"]),
+                         (50, "CONFIG_INVALID", "CONFIG_VALIDATION_FAILED"))
+        config, local = result["metrics"]["config"], result["metrics"]["local"]
+        self.assertEqual(set(config), {"valid", "file_present", "output_configured"})
+        self.assertIs(config["valid"], False)
+        self.assertIsInstance(local, dict)
+        self.assertEqual(set(local), self.doctor_local_keys)
+        self.assertIsNone(local["browser_available"])
+        self.assertIsNone(local["credential_variable_present"])
+        self.assertEqual(result["metrics"]["remote"], "unverified")
 
     def test_p2_commands_validate_configuration(self):
         for args in (("dispatch", "--max-calls", "1"), ("run", "daily"),
@@ -115,6 +153,11 @@ class CLITest(unittest.TestCase):
         self.assertEqual(result["exit_code"], 0)
         self.assertIn("report", result["metrics"]["help"])
 
+    def test_invalid_json_option_value_returns_json_error(self):
+        result, _ = self.invoke("--json=true", "doctor")
+        self.assertEqual((result["exit_code"], result["code"], result["stop_reason"]),
+                         (50, "CONFIG_INVALID", "INVALID_ARGUMENTS"))
+
     def test_offline_status_requires_an_account(self):
         result, _ = self.invoke("auth", "status", "--json")
         self.assertEqual(result["exit_code"], 10)
@@ -128,6 +171,28 @@ class CLITest(unittest.TestCase):
         self.assertEqual(result["exit_code"], 53)
         self.assertEqual(result["stop_reason"], "UNEXPECTED_OPERATION_FAILURE")
         self.assertNotIn(detail, stderr)
+        self.assertEqual(stderr, "")
+
+    def test_debug_traces_unexpected_errors_on_stderr_with_secrets_redacted(self):
+        home = self.root / "private home fixture"
+        credential = "fixture-secret-value"
+        detail = f"{home} {credential}"
+        private_env = {
+            "XHS_HOME": str(home),
+            "XHS_LLM_API_KEY_ENV": "FIXTURE_CREDENTIAL",
+            "FIXTURE_CREDENTIAL": credential,
+        }
+        for debug_args, debug_env in ((("--debug",), {}), ((), {"XHS_DEBUG": "1"})):
+            with self.subTest(args=debug_args, env=debug_env):
+                with patch.dict(os.environ, {**private_env, **debug_env}):
+                    with patch("xhs_collector.cli.detect_browser", side_effect=RuntimeError(detail)):
+                        result, stderr = self.invoke("--json", "doctor", *debug_args)
+                self.assertEqual((result["exit_code"], result["code"], result["stop_reason"]),
+                                 (53, "PROVIDER_ERROR", "UNEXPECTED_OPERATION_FAILURE"))
+                self.assertIn("Traceback", stderr)
+                self.assertIn("RuntimeError", stderr)
+                for sensitive in (str(self.root), str(home), home.name, credential):
+                    self.assertNotIn(sensitive, stderr)
 
     def test_init_auth_sync_report_through_cli(self):
         common = ("--profile", "fixture", "--output-dir", str(self.output))
