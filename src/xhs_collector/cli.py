@@ -6,6 +6,7 @@ import sys
 import traceback
 from contextlib import ExitStack, contextmanager
 
+from . import __version__
 from .config import load_config, write_initial_config
 from .contract import Code, CollectorError, envelope
 from .core.dispatch_service import DispatchService
@@ -33,6 +34,7 @@ class Parser(argparse.ArgumentParser):
 def _parser():
     common = Parser(add_help=False, argument_default=argparse.SUPPRESS)
     common.add_argument("--json", action="store_true")
+    common.add_argument("--version", action="store_true")
     common.add_argument("--debug", action="store_true")
     common.add_argument("--config")
     common.add_argument("--profile")
@@ -47,12 +49,16 @@ def _parser():
 
     parser = Parser(prog="xhs-collector", parents=[common])
     verbs = parser.add_subparsers(dest="verb", required=True)
+    commands = {}
     for verb in ("doctor", "init", "auth", "sync", "dispatch", "run", "report", "repair"):
         command = verbs.add_parser(verb, parents=[common])
+        commands[(verb,)] = command
         if verb == "auth":
             auth = command.add_subparsers(dest="action", required=True)
-            auth.add_parser("login", parents=[common])
-            auth.add_parser("status", parents=[common]).add_argument("--verify", action="store_true")
+            commands[(verb, "login")] = auth.add_parser("login", parents=[common])
+            status = auth.add_parser("status", parents=[common])
+            status.add_argument("--verify", action="store_true")
+            commands[(verb, "status")] = status
         elif verb == "sync":
             command.add_argument("--mode", choices=("incremental", "full"))
             command.add_argument("--safety-min-ratio", type=float)
@@ -72,7 +78,23 @@ def _parser():
             writing.add_argument("--dry-run", dest="apply", action="store_false")
             writing.add_argument("--apply", action="store_true")
             command.set_defaults(apply=False)
-    return parser
+    return parser, commands
+
+
+def _help_target(argv, parser, commands):
+    value_options = {
+        "--config", "--profile", "--output-dir", "--timezone", "--layout", "--video-dir", "--image-dir",
+        "--ledger-md", "--ledger-xlsx", "--browser-channel", "--browser-executable", "--mode",
+        "--safety-min-ratio", "--max-pages", "--run-id", "--max-notes", "--max-calls", "--what", "--note-id",
+    }
+    tokens = []
+    args = iter(argv)
+    for arg in args:
+        if arg in value_options:
+            next(args, None)
+        elif not arg.startswith("-"):
+            tokens.append(arg)
+    return commands.get(tuple(tokens[:2])) or commands.get(tuple(tokens[:1])) or parser
 
 
 def _run_id(value):
@@ -156,7 +178,12 @@ def _init(config, result):
         for directory in (paths.browser, paths.snapshots, paths.root / "logs"):
             directory.mkdir(parents=True, exist_ok=True)
         created = write_initial_config(config)
-    result["metrics"] = {"initialized": True, "config_created": created}
+    result["metrics"] = {
+        "initialized": True,
+        "config_created": created,
+        "output_configured": config.output_configured,
+        "usable": config.output_configured,
+    }
 
 
 def _auth(args, config, result, fetcher_factory):
@@ -320,9 +347,18 @@ def main(argv=None, *, fetcher_factory=browser_session, dian_factory=DianDianPro
     verb = None
     config = None
     try:
-        parser = _parser()
+        parser, commands = _parser()
+        if any(arg.startswith("--json=") for arg in argv):
+            parser.error("--json does not take a value")
+        if "--version" in argv:
+            if as_json:
+                result["metrics"]["version"] = __version__
+                _emit(result, True)
+            else:
+                print(f"xhs-collector {__version__}")
+            return 0
         if as_json and any(arg in ("-h", "--help") for arg in argv):
-            result["metrics"]["help"] = parser.format_help()
+            result["metrics"]["help"] = _help_target(argv, parser, commands).format_help()
             _emit(result, True)
             return 0
         args = parser.parse_args(argv)

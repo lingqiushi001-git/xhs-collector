@@ -10,11 +10,23 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from xhs_collector import __version__
 from xhs_collector.cli import main
 from xhs_collector.store import db
 
 
 class ModuleEntrypointTest(unittest.TestCase):
+    def test_module_version_returns_single_line_json(self):
+        process = subprocess.run(
+            [sys.executable, "-m", "xhs_collector", "--json", "--version"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(len(process.stdout.splitlines()), 1)
+        result = json.loads(process.stdout)
+        self.assertEqual(result["exit_code"], 0)
+        self.assertEqual(result["metrics"]["version"], __version__)
+
     def test_module_help_returns_json_envelope(self):
         process = subprocess.run(
             [sys.executable, "-m", "xhs_collector", "--json", "--help"],
@@ -73,6 +85,18 @@ class CLITest(unittest.TestCase):
         self.assertNotIn(str(self.root), lines[0])
         self.assertNotIn("fixture-owner", lines[0])
         return result, stderr.getvalue()
+
+    def test_plain_text_version(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            status = main(["--version"])
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout.getvalue(), f"xhs-collector {__version__}\n")
+
+    def test_json_version(self):
+        result, _ = self.invoke("--json", "--version")
+        self.assertEqual(result["exit_code"], 0)
+        self.assertEqual(result["metrics"]["version"], __version__)
 
     def test_unconfigured_doctor_has_typed_result_and_is_read_only(self):
         result, _ = self.invoke("--json", "doctor")
@@ -149,14 +173,25 @@ class CLITest(unittest.TestCase):
     def test_argument_error_and_help_are_json(self):
         result, _ = self.invoke("--json", "sync", "--mode", "unexpected")
         self.assertEqual(result["stop_reason"], "INVALID_ARGUMENTS")
-        result, _ = self.invoke("auth", "status", "--json", "--help")
-        self.assertEqual(result["exit_code"], 0)
-        self.assertIn("report", result["metrics"]["help"])
+        for args, usage, option in (
+            (("--json", "--help"), "usage: xhs-collector [", "report"),
+            (("--json", "doctor", "--help"), "usage: xhs-collector doctor", "--version"),
+            (("auth", "status", "--json", "--help"), "usage: xhs-collector auth status", "--verify"),
+            (("--config", "doctor", "--json", "--help"), "usage: xhs-collector [", "report"),
+        ):
+            with self.subTest(args=args):
+                result, _ = self.invoke(*args)
+                self.assertEqual(result["exit_code"], 0)
+                help_text = result["metrics"]["help"]
+                self.assertTrue(help_text.startswith(usage))
+                self.assertIn(option, help_text)
 
     def test_invalid_json_option_value_returns_json_error(self):
-        result, _ = self.invoke("--json=true", "doctor")
-        self.assertEqual((result["exit_code"], result["code"], result["stop_reason"]),
-                         (50, "CONFIG_INVALID", "INVALID_ARGUMENTS"))
+        for args in (("--json=true", "doctor"), ("--json=true", "--help"), ("--version", "--json=true")):
+            with self.subTest(args=args):
+                result, _ = self.invoke(*args)
+                self.assertEqual((result["exit_code"], result["code"], result["stop_reason"]),
+                                 (50, "CONFIG_INVALID", "INVALID_ARGUMENTS"))
 
     def test_offline_status_requires_an_account(self):
         result, _ = self.invoke("auth", "status", "--json")
@@ -193,6 +228,14 @@ class CLITest(unittest.TestCase):
                 self.assertIn("RuntimeError", stderr)
                 for sensitive in (str(self.root), str(home), home.name, credential):
                     self.assertNotIn(sensitive, stderr)
+
+    def test_init_reports_output_usability(self):
+        for options, configured in (((), False), (("--output-dir", str(self.output)), True)):
+            with self.subTest(output_configured=configured):
+                result, _ = self.invoke("--json", "init", *options)
+                self.assertEqual(result["exit_code"], 0)
+                self.assertIs(result["metrics"]["output_configured"], configured)
+                self.assertIs(result["metrics"]["usable"], configured)
 
     def test_init_auth_sync_report_through_cli(self):
         common = ("--profile", "fixture", "--output-dir", str(self.output))

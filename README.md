@@ -24,6 +24,8 @@ py -3 -m venv .venv
 
 激活虚拟环境后，也可以用 `python -m xhs_collector` 代替 `xhs-collector`，例如 `python -m xhs_collector --json doctor`。
 
+用 `xhs-collector --version` 查看版本，或用 `xhs-collector --json --version` 从 `metrics.version` 读取版本。
+
 ## 首次运行
 
 配置独立的产物目录。环境变量 `XHS_OUTPUT_DIR` 可指向用户选择的目录。生产运行时建议将产物放在源代码目录之外，并为每个账号使用独立的 `--profile` 和产物目录。以下命令假设虚拟环境已激活。
@@ -35,6 +37,8 @@ xhs-collector --json auth status --profile default
 xhs-collector --json run daily --profile default
 xhs-collector --json report --profile default
 ```
+
+`init` 返回 `metrics.output_configured` 和 `metrics.usable`。尚未设置 `output_dir` 时，初始化仍成功，两项均为 `false`。配置产物目录后执行 `init`，两项均为 `true`。
 
 `auth login` 打开专属浏览器窗口，等待用户扫码，然后在本机绑定账号。状态查询默认离线，`auth status --verify` 可主动重新验证。同步通过专属浏览器操作收藏页，只消费收藏分页和当前账号的响应。它在历史存在但捕获为空、全量少于历史有效条目的 95%、分页异常或账号不匹配时拦截发布。增量模式在连续三页均为已知条目时提前结束。建议定期使用 `--mode full` 检查缺失条目。
 
@@ -99,3 +103,13 @@ xhs-collector --json repair --what summary --note-id <note_id> --apply
 - 任务命令使用 `xhs-collector --json run daily`。模型凭据通过宿主环境或系统凭据提供。
 
 JSON 模式的标准输出为单个版本化对象，日志走标准错误。退出码与自动化用法见 [Skill 入口](skills/xhs-collector/SKILL.md)。
+
+## 排障
+
+遇到 `53 PROVIDER_ERROR` 且 `stop_reason` 为 `UNEXPECTED_OPERATION_FAILURE` 时，可加 `--debug` 或设置 `XHS_DEBUG=1` 重试。异常堆栈经 `redact()` 脱敏，凭据和私有目录等敏感值用 `[已隐去]` 遮蔽，输出到标准错误（`stderr`）。`--json` 模式的标准输出（`stdout`）仍为单行 JSON。
+
+| `stop_reason` | 含义与处理 |
+| --- | --- |
+| `PRIVATE_DIRECTORY_UNAVAILABLE` | 私有目录或其上级目录不可达，检查 `XHS_HOME` 指向的路径及其访问权限。 |
+| `OUTPUT_DIRECTORY_REQUIRED` | 尚未设置 `output_dir`，请配置产物目录。 |
+| `UNEXPECTED_OPERATION_FAILURE` | 发生未处理异常，加 `--debug` 查看 `stderr` 中的脱敏堆栈。 |

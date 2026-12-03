@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path, PureWindowsPath
 from xml.etree import ElementTree as ET
 
+import xhs_collector
 from xhs_collector.contract import Code
 
 
@@ -36,6 +37,14 @@ class PluginManifestTest(unittest.TestCase):
         else:
             version = tomllib.loads(project)["project"]["version"]
         self.assertEqual(self.manifest["version"], version)
+        self.assertEqual(xhs_collector.__version__, self.manifest["version"])
+
+    def test_docs_cover_troubleshooting_and_version_options(self):
+        for path in (ROOT / "README.md", ROOT / "skills" / "xhs-collector" / "SKILL.md"):
+            document = path.read_text("utf-8-sig")
+            for term in ("--version", "--debug", "XHS_DEBUG", "PRIVATE_DIRECTORY_UNAVAILABLE"):
+                with self.subTest(path=path, term=term):
+                    self.assertIn(term, document)
 
     def test_skill_exit_codes_match_contract(self):
         skill = (ROOT / "skills" / "xhs-collector" / "SKILL.md").read_text("utf-8-sig")

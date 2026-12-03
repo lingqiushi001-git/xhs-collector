@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xhs-collector"
-version = "0.1.2"
+version = "0.1.3"
 description = "Local-first collection sync and ledger publishing"
 readme = "README.md"
 license = {file = "LICENSE"}
