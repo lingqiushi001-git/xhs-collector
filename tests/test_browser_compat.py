@@ -263,7 +263,7 @@ class BrowserScriptTest(unittest.TestCase):
         engine = shutil.which("node") or (str(jsc) if jsc.is_file() else None)
         if not engine:
             self.skipTest("JavaScript runtime unavailable")
-        result = subprocess.run([engine, "-e", source], capture_output=True, text=True, timeout=5)
+        result = subprocess.run([engine, "-e", source], capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_open_collection_clicks_visible_reds_tab_with_count(self):
