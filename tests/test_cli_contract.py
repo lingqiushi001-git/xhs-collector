@@ -3,6 +3,8 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +12,21 @@ from unittest.mock import patch
 
 from xhs_collector.cli import main
 from xhs_collector.store import db
+
+
+class ModuleEntrypointTest(unittest.TestCase):
+    def test_module_help_returns_json_envelope(self):
+        process = subprocess.run(
+            [sys.executable, "-m", "xhs_collector", "--json", "--help"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        result = json.loads(process.stdout)
+        self.assertEqual(set(result), {"schema_version", "run_id", "profile", "exit_code", "code",
+                                       "stop_reason", "retry_at", "stages", "metrics"})
+        self.assertEqual((result["schema_version"], result["exit_code"], result["code"]), (1, 0, "OK"))
+        self.assertEqual(result["stages"], {"sync": None, "dispatch": None})
+        self.assertIn("report", result["metrics"]["help"])
 
 
 class FixtureFetcher:

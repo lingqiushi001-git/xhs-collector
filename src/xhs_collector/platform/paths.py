@@ -21,17 +21,19 @@ def valid_profile(value):
 
 def private_home(env=None, platform=None, home=None):
     env = os.environ if env is None else env
-    platform = sys.platform if platform is None else platform
-    home = Path.home() if home is None else Path(home)
     if env.get("XHS_HOME"):
         return Path(env["XHS_HOME"]).expanduser()
+    platform = sys.platform if platform is None else platform
     if platform == "win32":
         appdata = env.get("LOCALAPPDATA") or env.get("APPDATA")
-        base = Path(appdata) if appdata else home / "AppData" / "Local"
-        return base / "xhs-collector"
+        if appdata:
+            return Path(appdata) / "xhs-collector"
+        base = Path.home() if home is None else Path(home)
+        return base / "AppData" / "Local" / "xhs-collector"
+    base = Path.home() if home is None else Path(home)
     if platform == "darwin":
-        return home / "Library" / "Application Support" / "xhs-collector"
-    return home / ".xhs-collector"
+        return base / "Library" / "Application Support" / "xhs-collector"
+    return base / ".xhs-collector"
 
 
 def canonical_path(path):

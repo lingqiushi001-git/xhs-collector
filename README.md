@@ -22,6 +22,8 @@ py -3 -m venv .venv
 .\.venv\Scripts\xhs-collector.exe --json doctor
 ```
 
+激活虚拟环境后，也可以用 `python -m xhs_collector` 代替 `xhs-collector`，例如 `python -m xhs_collector --json doctor`。
+
 ## 首次运行
 
 配置独立的产物目录。环境变量 `XHS_OUTPUT_DIR` 可指向用户选择的目录。生产运行时建议将产物放在源代码目录之外，并为每个账号使用独立的 `--profile` 和产物目录。以下命令假设虚拟环境已激活。
@@ -46,6 +48,8 @@ xhs-collector --json report --profile default
 
 Markdown 和 XLSX 使用同一份七列表格数据。XLSX 由 Python 标准库 `zipfile` 生成。每个文件通过同目录临时文件原子替换，若中途失败，下次写入命令会先续发已记录的版本。可通过 `report --run-id <run_id>` 查询本机运行记录。候选快照、账号绑定和待发布清单保留在本机私有状态目录。若云盘文件处于占位状态，先通过系统界面将文件保留在本机。
 
+单独运行 `sync` 时，如果续发了中断的发布，本次运行会返回 `resumed_publication: true` 后退出，不抓取新分页。`run daily` 会先完成续发，再继续同步和分发。
+
 ## 分发与总结
 
 ```sh
@@ -66,7 +70,7 @@ xhs-collector --json report --run-id <run_id>
 | `XHS_LLM_MODEL` | 服务端模型标识 |
 | `XHS_LLM_API_KEY` | 运行时凭据，也可使用同名系统凭据条目 |
 
-`XHS_LLM_API_KEY_ENV` 可指定另一凭据变量名或系统凭据条目名。用 `XHS_CAPABILITIES_SUMMARY=disabled` 停用总结，提取到的原文仍可保存。图文与视频的点点能力可通过 `XHS_CAPABILITIES_IMAGE_EXTRACT` 和 `XHS_CAPABILITIES_VIDEO_TRANSCRIPT` 独立设为 `disabled`。运行只需要 Python 和已配置的浏览器。
+`XHS_LLM_API_KEY_ENV` 可指定另一凭据变量名或系统凭据条目名。用 `XHS_CAPABILITIES_SUMMARY=disabled` 停用总结，提取到的原文仍可保存。图文与视频的点点能力可通过 `XHS_CAPABILITIES_IMAGE_EXTRACT` 和 `XHS_CAPABILITIES_VIDEO_TRANSCRIPT` 独立设为 `disabled`。`capabilities.video_transcript` 的 `local_asr` 是 P4 预留选项，尚未启用，目前请使用 `dd` 或 `disabled`。运行只需要 Python 和已配置的浏览器。
 
 ## 修复和换机接管
 

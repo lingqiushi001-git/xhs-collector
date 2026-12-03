@@ -42,14 +42,20 @@ def _candidates(channel, platform, env, home, registry):
                 if env.get(key):
                     yield Path(env[key]).joinpath(*subdir, name)
     elif platform == "darwin":
-        for base in (home / "Applications", Path("/Applications")):
-            yield base / f"{bundle}.app" / "Contents" / "MacOS" / bundle
+        app = Path(f"{bundle}.app") / "Contents" / "MacOS" / bundle
+        if home is None:
+            try:
+                home = Path.home()
+            except RuntimeError:
+                pass
+        if home is not None:
+            yield Path(home) / "Applications" / app
+        yield Path("/Applications") / app
 
 
 def detect_browser(config, *, platform=None, env=None, home=None, registry=None, usable=None):
     platform = sys.platform if platform is None else platform
     env = os.environ if env is None else env
-    home = Path.home() if home is None else Path(home)
     registry = registry_paths if registry is None else registry
     if usable is None:
         usable = lambda path: path.is_file() and (platform == "win32" or os.access(path, os.X_OK))

@@ -24,6 +24,19 @@ class PlatformTest(unittest.TestCase):
         for system in ("win32", "darwin"):
             self.assertEqual(paths.private_home({"XHS_HOME": "private"}, system, home), Path("private"))
 
+    @patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory."))
+    def test_private_home_uses_xhs_home_without_resolving_home(self, resolve_home):
+        for platform in ("win32", "darwin"):
+            with self.subTest(platform=platform):
+                self.assertEqual(paths.private_home({"XHS_HOME": "private"}, platform), Path("private"))
+        resolve_home.assert_not_called()
+
+    @patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory."))
+    def test_private_home_uses_local_appdata_without_resolving_home(self, resolve_home):
+        self.assertEqual(paths.private_home({"LOCALAPPDATA": "local-appdata"}, "win32"),
+                         Path("local-appdata/xhs-collector"))
+        resolve_home.assert_not_called()
+
     def test_platform_browser_discovery(self):
         config = {"channel": "auto", "executable": None}
         home = Path("synthetic-home")
@@ -42,6 +55,34 @@ class PlatformTest(unittest.TestCase):
         self.assertEqual(browser.detect_browser(
             config, platform="darwin", env={}, home=home, usable=lambda file: file == bundle,
         ), bundle)
+
+    @patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory."))
+    def test_windows_browser_discovery_does_not_resolve_home(self, resolve_home):
+        config = {"channel": "edge", "executable": None}
+        program = Path("software/Microsoft/Edge/Application/msedge.exe")
+        self.assertEqual(browser.detect_browser(
+            config, platform="win32", env={"ProgramFiles": "software"},
+            registry=lambda name: (), usable=lambda file: file == program,
+        ), program)
+        resolve_home.assert_not_called()
+
+    @patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory."))
+    def test_explicit_macos_browser_does_not_resolve_home(self, resolve_home):
+        program = Path("browser-executable").resolve()
+        config = {"channel": "auto", "executable": str(program)}
+        self.assertEqual(browser.detect_browser(
+            config, platform="darwin", env={}, usable=lambda file: file == program,
+        ), program)
+        resolve_home.assert_not_called()
+
+    @patch.object(Path, "home", side_effect=RuntimeError("Could not determine home directory."))
+    def test_macos_browser_checks_system_applications_when_home_is_unavailable(self, resolve_home):
+        config = {"channel": "chrome", "executable": None}
+        program = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        self.assertEqual(browser.detect_browser(
+            config, platform="darwin", env={}, usable=lambda file: file == program,
+        ), program)
+        resolve_home.assert_called_once_with()
 
     def test_windows_and_macos_lock_driver_and_busy_branch(self):
         for platform, driver, acquire, release, busy in (

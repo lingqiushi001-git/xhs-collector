@@ -14,7 +14,7 @@ from xhs_collector.cli import main
 from xhs_collector.config import load_config
 from xhs_collector.contract import Code, CollectorError
 from xhs_collector.core.dispatch_service import DispatchService
-from xhs_collector.core.quality_gate import parse_markdown_doc
+from xhs_collector.core.quality_gate import parse_markdown_doc, render_markdown_doc
 from xhs_collector.core.sync_service import SyncService
 from xhs_collector.providers.base import ExtractResult, SummaryResult
 from xhs_collector.store import db, ledger, publisher
@@ -110,6 +110,24 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(self.metrics["calls_used"], 1)
         self.assertEqual(self.state("fixture-i")["raw_text_status"], "done")
         self.assertEqual(self.state("fixture-i")["quality_status"], "pending")
+
+    def test_call_limit_skips_extract_but_still_adopts_trailing_draft(self):
+        self.seed(("fixture-a", "video"), ("fixture-b", "video"), ("fixture-c", "video"))
+        draft = self.output / "videos" / "existing.md"
+        draft.parent.mkdir(parents=True)
+        draft.write_text(render_markdown_doc(
+            {"note_id": "fixture-c", "kind": "视频", "status": "done"}, VIDEO, SUMMARY.text,
+        ), encoding="utf-8")
+
+        metrics = self.dispatch(max_notes=3, max_calls=1)
+
+        self.assertEqual(self.provider.calls, ["fixture-a"])
+        self.summary.summarize.assert_not_called()
+        self.assertEqual((metrics["calls_used"], metrics["processed"], metrics["succeeded"]), (1, 2, 2))
+        self.assertEqual(self.state("fixture-b")["quality_status"], "pending")
+        adopted = self.state("fixture-c")
+        self.assertEqual((adopted["quality_status"], adopted["document_path"]),
+                         ("done", "videos/existing.md"))
 
     def test_budget_reserve_release_commit_and_local_date(self):
         self.assertEqual(db.budget_date("Asia/Shanghai", NOW), "2026-01-02")

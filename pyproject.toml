@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xhs-collector"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local-first collection sync and ledger publishing"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -17,7 +17,7 @@ Homepage = "https://github.com/lingqiushi001-git/xhs-collector"
 Repository = "https://github.com/lingqiushi001-git/xhs-collector"
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<9"]
+dev = ["pytest>=8"]
 
 [project.scripts]
 xhs-collector = "xhs_collector.cli:main"

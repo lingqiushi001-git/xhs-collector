@@ -373,7 +373,7 @@ class DispatchService:
         for index, work in enumerate(queue):
             if work.action == "extract":
                 if metrics["calls_used"] >= call_limit:
-                    break
+                    continue
                 if not self._budget()["remaining_calls"]:
                     raise self._daily_limit()
                 if last_sent:

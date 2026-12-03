@@ -1,7 +1,7 @@
 {
   "name": "xhs-collector",
   "displayName": "小红书收藏采集器",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "同步小红书收藏，分发视频逐字稿与图文总结，管理本地 Markdown/XLSX 台账与修复对账。",
   "author": {"name": "xhs-collector"},
   "homepage": "https://github.com/lingqiushi001-git/xhs-collector",
