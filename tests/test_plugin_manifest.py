@@ -39,6 +39,11 @@ class PluginManifestTest(unittest.TestCase):
         self.assertEqual(self.manifest["version"], version)
         self.assertEqual(xhs_collector.__version__, self.manifest["version"])
 
+    def test_changelog_mentions_current_version(self):
+        changelog = ROOT / "CHANGELOG.md"
+        self.assertTrue(changelog.is_file())
+        self.assertIn(f"## [{xhs_collector.__version__}]", changelog.read_text("utf-8"))
+
     def test_docs_cover_troubleshooting_and_version_options(self):
         for path in (ROOT / "README.md", ROOT / "skills" / "xhs-collector" / "SKILL.md"):
             document = path.read_text("utf-8-sig")

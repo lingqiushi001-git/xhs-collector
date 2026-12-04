@@ -26,6 +26,8 @@ py -3 -m venv .venv
 
 用 `xhs-collector --version` 查看版本，或用 `xhs-collector --json --version` 从 `metrics.version` 读取版本。
 
+各版本更新见 [变更日志](CHANGELOG.md)。
+
 ## 首次运行
 
 配置独立的产物目录。环境变量 `XHS_OUTPUT_DIR` 可指向用户选择的目录。生产运行时建议将产物放在源代码目录之外，并为每个账号使用独立的 `--profile` 和产物目录。以下命令假设虚拟环境已激活。
@@ -105,6 +107,8 @@ xhs-collector --json repair --what summary --note-id <note_id> --apply
 JSON 模式的标准输出为单个版本化对象，日志走标准错误。退出码与自动化用法见 [Skill 入口](skills/xhs-collector/SKILL.md)。
 
 ## 排障
+
+`doctor` 通过 `metrics.capabilities` 报告实际生效的能力开关，通过 `metrics.llm` 下的布尔值报告模型端点和模型名是否已配置，并通过 `metrics.local.output_directory_writable` 提示产物目录是否可写。在 Windows 下，`os.access` 的结果仅作为访问控制列表（ACL）权限的轻量提示。
 
 遇到 `53 PROVIDER_ERROR` 且 `stop_reason` 为 `UNEXPECTED_OPERATION_FAILURE` 时，可加 `--debug` 或设置 `XHS_DEBUG=1` 重试。异常堆栈经 `redact()` 脱敏，凭据和私有目录等敏感值用 `[已隐去]` 遮蔽，输出到标准错误（`stderr`）。`--json` 模式的标准输出（`stdout`）仍为单行 JSON。
 

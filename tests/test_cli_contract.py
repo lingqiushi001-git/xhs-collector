@@ -57,7 +57,8 @@ def fixture_browser(*args, **kwargs):
 class CLITest(unittest.TestCase):
     doctor_local_keys = {
         "browser_available", "private_directory_reachable", "lock_driver", "lock_directory_reachable",
-        "output_directory_exists", "output_owner_conflict", "credential_variable_present",
+        "output_directory_exists", "output_directory_writable", "output_owner_conflict",
+        "credential_variable_present",
     }
 
     def setUp(self):
@@ -103,6 +104,12 @@ class CLITest(unittest.TestCase):
         self.assertEqual((result["exit_code"], result["code"]), (50, "CONFIG_INVALID"))
         self.assertFalse(result["metrics"]["config"]["valid"])
         self.assertIsInstance(result["metrics"]["local"]["browser_available"], bool)
+        self.assertIsInstance(result["metrics"]["local"]["output_directory_writable"], bool)
+        self.assertEqual(set(result["metrics"]["capabilities"]), {"video_transcript", "image_extract", "summary"})
+        llm = result["metrics"]["llm"]
+        self.assertEqual(set(llm), {"base_url_configured", "model_configured"})
+        for configured in llm.values():
+            self.assertIsInstance(configured, bool)
         self.assertEqual(result["metrics"]["remote"], "unverified")
         self.assertFalse(self.home.exists())
 
@@ -137,7 +144,46 @@ class CLITest(unittest.TestCase):
         self.assertEqual(set(local), self.doctor_local_keys)
         self.assertIsNone(local["browser_available"])
         self.assertIsNone(local["credential_variable_present"])
+        self.assertIs(local["output_directory_writable"], False)
+        self.assertEqual(result["metrics"]["capabilities"], {
+            "video_transcript": None, "image_extract": None, "summary": None,
+        })
+        self.assertEqual(result["metrics"]["llm"], {"base_url_configured": None, "model_configured": None})
         self.assertEqual(result["metrics"]["remote"], "unverified")
+
+    def test_doctor_reports_effective_config_and_output_writability(self):
+        self.output.mkdir()
+        output = self.output.resolve()
+        original_access = os.access
+        base_url = "https://example.invalid/v1"
+        model = "demo-model"
+
+        def access(path, mode):
+            if path == output:
+                return False
+            return original_access(path, mode)
+
+        with patch.dict(os.environ, {
+            "XHS_CAPABILITIES_SUMMARY": "disabled",
+            "XHS_LLM_BASE_URL": base_url,
+            "XHS_LLM_MODEL": model,
+        }):
+            args = ("--json", "doctor", "--output-dir", str(self.output))
+            result, _ = self.invoke(*args)
+            with patch("xhs_collector.cli.os.access", side_effect=access):
+                unwritable_result, _ = self.invoke(*args)
+
+        for response, writable in ((result, True), (unwritable_result, False)):
+            with self.subTest(writable=writable):
+                self.assertEqual(response["exit_code"], 0)
+                metrics = response["metrics"]
+                self.assertEqual(metrics["capabilities"]["summary"], "disabled")
+                self.assertEqual(metrics["llm"], {"base_url_configured": True, "model_configured": True})
+                serialized = json.dumps(response)
+                self.assertNotIn(base_url, serialized)
+                self.assertNotIn(model, serialized)
+                self.assertIs(metrics["local"]["output_directory_exists"], True)
+                self.assertIs(metrics["local"]["output_directory_writable"], writable)
 
     def test_p2_commands_validate_configuration(self):
         for args in (("dispatch", "--max-calls", "1"), ("run", "daily"),

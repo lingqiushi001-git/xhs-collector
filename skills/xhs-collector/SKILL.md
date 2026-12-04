@@ -9,7 +9,7 @@ description: 同步小红书收藏，分发视频逐字稿与图文总结，诊�
 
 用 `xhs-collector --json --version` 查询 `metrics.version`。
 
-- `doctor` 只读检查本地配置、浏览器、凭据变量及产物目录归属。`metrics.local.output_owner_conflict` 为 `true` 时返回 `50 CONFIG_INVALID`，`stop_reason` 为 `OUTPUT_DIR_OWNED_BY_OTHER_PROFILE`。
+- `doctor` 只读检查本地配置、浏览器、凭据变量及产物目录归属。通过 `metrics.capabilities`、`metrics.llm` 与 `metrics.local.output_directory_writable` 分别检查能力开关、模型端点配置与产物目录可写性。`metrics.local.output_owner_conflict` 为 `true` 时返回 `50 CONFIG_INVALID`，`stop_reason` 为 `OUTPUT_DIR_OWNED_BY_OTHER_PROFILE`。
 - `init` 初始化 profile，并返回 `metrics.output_configured` 和 `metrics.usable`。尚未设置 `output_dir` 时，初始化仍成功，两项均为 `false`。`auth login` 人工扫码绑定，`auth status` 查询绑定。
 - `sync --mode incremental|full` 同步收藏，`run daily` 在同一浏览器会话内同步和分发。
   独立 `sync` 检测到中断发布时，完成续发后返回 `resumed_publication: true` 并直接退出，本次不抓新页。`run daily` 会先续发，再继续同步与分发。

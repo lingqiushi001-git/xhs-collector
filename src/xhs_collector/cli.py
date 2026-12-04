@@ -121,9 +121,13 @@ def _dispatch_limits(command):
     command.add_argument("--max-calls", type=_positive)
 
 
-def _doctor_metrics(*, valid=False, file_present=False, output_configured=False, browser_available=None,
-                    private_reachable=False, lock_reachable=False, output_exists=False, conflict=False,
-                    credential_present=None):
+def _doctor_metrics(
+    *, valid=False, file_present=False, output_configured=False,
+    browser_available=None, private_reachable=False, lock_reachable=False,
+    output_exists=False, output_writable=False, conflict=False,
+    credential_present=None, video_transcript=None, image_extract=None,
+    summary=None, base_url_configured=None, model_configured=None,
+):
     return {
         "config": {
             "valid": valid,
@@ -136,8 +140,18 @@ def _doctor_metrics(*, valid=False, file_present=False, output_configured=False,
             "lock_driver": "msvcrt" if sys.platform == "win32" else "fcntl",
             "lock_directory_reachable": lock_reachable,
             "output_directory_exists": output_exists,
+            "output_directory_writable": output_writable,
             "output_owner_conflict": conflict,
             "credential_variable_present": credential_present,
+        },
+        "capabilities": {
+            "video_transcript": video_transcript,
+            "image_extract": image_extract,
+            "summary": summary,
+        },
+        "llm": {
+            "base_url_configured": base_url_configured,
+            "model_configured": model_configured,
         },
         "remote": "unverified",
     }
@@ -153,6 +167,8 @@ def _doctor(config, result):
         os.access(paths.locks, os.R_OK | os.W_OK) and paths.locks.is_dir()
         if parent is not None and paths.locks.exists() else private_reachable
     )
+    output_exists = config.output_configured and config.layout.root.is_dir()
+    output_writable = output_exists and os.access(config.layout.root, os.W_OK)
     result["metrics"] = _doctor_metrics(
         valid=parent is not None and config.output_configured and not conflict,
         file_present=config.source_exists,
@@ -160,9 +176,15 @@ def _doctor(config, result):
         browser_available=browser is not None,
         private_reachable=private_reachable,
         lock_reachable=lock_reachable,
-        output_exists=config.output_configured and config.layout.root.is_dir(),
+        output_exists=output_exists,
+        output_writable=output_writable,
         conflict=conflict,
         credential_present=values["llm"]["api_key_env"] in os.environ,
+        video_transcript=values["capabilities"]["video_transcript"],
+        image_extract=values["capabilities"]["image_extract"],
+        summary=values["capabilities"]["summary"],
+        base_url_configured=bool(values["llm"]["base_url"]),
+        model_configured=bool(values["llm"]["model"]),
     )
     if parent is None:
         raise CollectorError(Code.CONFIG_INVALID, "PRIVATE_DIRECTORY_UNAVAILABLE")
